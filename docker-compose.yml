@@ -1,0 +1,78 @@
+services:
+  # ── PostgreSQL ───────────────────────────────────────────────────────────────
+  postgres:
+    image: postgres:15-alpine
+    container_name: legislation_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-legislation}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-legislation}
+      POSTGRES_DB: ${POSTGRES_DB:-legislation_db}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-legislation} -d ${POSTGRES_DB:-legislation_db}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  # ── Application (API + Ingestion) ────────────────────────────────────────────
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: legislation_app
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_USER: ${POSTGRES_USER:-legislation}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-legislation}
+      POSTGRES_DB: ${POSTGRES_DB:-legislation_db}
+      POSTGRES_PORT: "5432"
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./:/app
+      - logs_data:/app/logs
+    command: api
+
+  # ── One-off ingestion runner ──────────────────────────────────────────────────
+  # Does NOT start with `docker compose up`.
+  # Run manually: docker compose run --rm ingest ingest --mode full
+  ingest:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: legislation_ingest
+    restart: "no"
+    profiles:
+      - tools
+    depends_on:
+      postgres:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_USER: ${POSTGRES_USER:-legislation}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-legislation}
+      POSTGRES_DB: ${POSTGRES_DB:-legislation_db}
+      POSTGRES_PORT: "5432"
+    volumes:
+      - ./:/app
+      - logs_data:/app/logs
+    command: ingest --mode full
+
+volumes:
+  postgres_data:
+    driver: local
+  logs_data:
+    driver: local
